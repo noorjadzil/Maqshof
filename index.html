@@ -611,7 +611,12 @@ box-shadow:0 0 12px rgba(96,165,250,.18);
 </div>
 
 <div id="tabRekap" style="display:none">
+<div class="tab-wrap" style="margin:14px 0 12px;gap:8px">
+<button id="btnRekapHarian" class="tab-btn active" onclick="showRekapMode('harian')">Harian</button>
+<button id="btnRekapBulanan" class="tab-btn nonactive" onclick="showRekapMode('bulanan')">Bulanan</button>
+</div>
 <div id="rekapHarian" class="loading">Loading...</div>
+<div id="rekapBulanan" style="display:none" class="loading">Loading...</div>
 </div>
 
 </div>
@@ -656,6 +661,27 @@ laporan.style.display="none";
 rekap.style.display="block";
 btnLaporan.className="tab-btn nonactive";
 btnRekap.className="tab-btn active";
+}
+}
+
+let rekapBulananLoaded=false;
+
+function showRekapMode(mode){
+const harian=document.getElementById("rekapHarian");
+const bulanan=document.getElementById("rekapBulanan");
+const btnHarian=document.getElementById("btnRekapHarian");
+const btnBulanan=document.getElementById("btnRekapBulanan");
+if(mode==="bulanan"){
+if(!rekapBulananLoaded) loadRekapBulanan();
+harian.style.display="none";
+bulanan.style.display="block";
+btnHarian.className="tab-btn nonactive";
+btnBulanan.className="tab-btn active";
+}else{
+harian.style.display="block";
+bulanan.style.display="none";
+btnHarian.className="tab-btn active";
+btnBulanan.className="tab-btn nonactive";
 }
 }
 
@@ -955,6 +981,145 @@ container.appendChild(div);
 });
 }
 
+function loadRekapBulanan(){
+let container=document.getElementById("rekapBulanan");
+rekapBulananLoaded=false;
+container.innerHTML=`<div class="loading">Loading...</div>`;
+
+db.ref("items").once("value",snapItem=>{
+let hargaMap={};
+if(snapItem.exists()){
+snapItem.forEach(c=>{
+let d=c.val();
+let nama=(d.nama || "").toLowerCase().trim();
+hargaMap[nama]=Number(d.harga || 0);
+});
+}
+
+db.ref("jajan").once("value",snap=>{
+if(!snap.exists()){
+container.innerHTML=`<div class="loading">Belum ada data rekap bulanan</div>`;
+rekapBulananLoaded=true;
+return;
+}
+
+let bulanGrup={};
+const itemKhusus=[
+"terang bulan","mie ayam","bakso","es teh","es jeruk","es blewah",
+"es coklat","jus alpukat","es sari kedelai","aneka snack","jajanan 3000"
+];
+
+snap.forEach(c=>{
+let d=c.val();
+if(!d.waktu) return;
+let dateObj=new Date(d.waktu);
+if(isNaN(dateObj)) return;
+let tahun=dateObj.getFullYear();
+let bulan=String(dateObj.getMonth()+1).padStart(2,"0");
+let tanggal=String(dateObj.getDate()).padStart(2,"0");
+let bulanKey=`${tahun}-${bulan}`;
+let hariKey=`${tahun}-${bulan}-${tanggal}`;
+
+if(!bulanGrup[bulanKey]){
+bulanGrup[bulanKey]={
+label:dateObj.toLocaleDateString("id-ID",{month:"long",year:"numeric"}),
+hari:{}
+};
+}
+if(!bulanGrup[bulanKey].hari[hariKey]){
+bulanGrup[bulanKey].hari[hariKey]={
+label:formatTanggalHari(dateObj),
+masukIkhwan:0,masukAkhwat:0,sisaIkhwan:0,sisaAkhwat:0,totalUang:0
+};
+}
+
+let g=bulanGrup[bulanKey].hari[hariKey];
+let jenis=(d.jenis || "").toLowerCase();
+let tempat=(d.tempat || "").toLowerCase();
+(d.items || []).forEach(i=>{
+let nama=(i.barang || "").toLowerCase().trim();
+let kategori=(i.kategori || "").toLowerCase();
+if(kategori.includes("es") || kategori.includes("snack") || kategori.includes("jajanan") || kategori.includes("mie ayam") || kategori.includes("bakso") || kategori.includes("terang bulan")) return;
+if(itemKhusus.includes(nama)) return;
+let jumlah=Number(i.jumlah || 0);
+let subtotal=jumlah*(hargaMap[nama] || 0);
+if(jenis.includes("masuk") && tempat.includes("ikhwan")){
+g.masukIkhwan+=jumlah;
+g.totalUang+=subtotal;
+}
+if(jenis.includes("masuk") && tempat.includes("akhwat")){
+g.masukAkhwat+=jumlah;
+g.totalUang+=subtotal;
+}
+if(jenis.includes("sisa") && tempat.includes("ikhwan")) g.sisaIkhwan+=jumlah;
+if(jenis.includes("sisa") && tempat.includes("akhwat")) g.sisaAkhwat+=jumlah;
+});
+});
+
+container.innerHTML="";
+let bulanKeys=Object.keys(bulanGrup).sort((a,b)=>b.localeCompare(a));
+if(bulanKeys.length===0){
+container.innerHTML=`<div class="loading">Belum ada data rekap bulanan</div>`;
+rekapBulananLoaded=true;
+return;
+}
+
+bulanKeys.forEach(bulanKey=>{
+let bulanData=bulanGrup[bulanKey];
+let totalBulan={masukIkhwan:0,masukAkhwat:0,sisaIkhwan:0,sisaAkhwat:0,totalUang:0};
+let hariHtml="";
+Object.keys(bulanData.hari).sort().forEach(hariKey=>{
+let h=bulanData.hari[hariKey];
+let totalMasuk=h.masukIkhwan+h.masukAkhwat;
+let totalSisa=h.sisaIkhwan+h.sisaAkhwat;
+let totalKeseluruhan=totalMasuk-totalSisa;
+totalBulan.masukIkhwan+=h.masukIkhwan;
+totalBulan.masukAkhwat+=h.masukAkhwat;
+totalBulan.sisaIkhwan+=h.sisaIkhwan;
+totalBulan.sisaAkhwat+=h.sisaAkhwat;
+totalBulan.totalUang+=h.totalUang;
+
+hariHtml+=`
+<div class="history-box" style="margin-top:12px;background:rgba(255,255,255,.035)">
+<div style="font-weight:900;color:#fff;font-size:14px;margin-bottom:8px">${h.label}</div>
+<div class="item-list"><div class="item-left"><div class="item-name">Masuk Ikhwan</div></div><div class="item-jumlah">${h.masukIkhwan.toLocaleString("id-ID")}</div></div>
+<div class="item-list"><div class="item-left"><div class="item-name">Sisa Ikhwan</div></div><div class="item-jumlah">${h.sisaIkhwan.toLocaleString("id-ID")}</div></div>
+<div class="item-list"><div class="item-left"><div class="item-name">Masuk Akhwat</div></div><div class="item-jumlah">${h.masukAkhwat.toLocaleString("id-ID")}</div></div>
+<div class="item-list"><div class="item-left"><div class="item-name">Sisa Akhwat</div></div><div class="item-jumlah">${h.sisaAkhwat.toLocaleString("id-ID")}</div></div>
+<div class="item-list"><div class="item-left"><div class="item-name">Total Masuk</div></div><div class="item-jumlah">${totalMasuk.toLocaleString("id-ID")}</div></div>
+<div class="item-list"><div class="item-left"><div class="item-name">Total Sisa</div></div><div class="item-jumlah">${totalSisa.toLocaleString("id-ID")}</div></div>
+<div class="item-list" style="border-bottom:none"><div class="item-left"><div class="item-name" style="color:#93c5fd">Total Keseluruhan / Terjual</div></div><div class="item-jumlah" style="color:#93c5fd">${totalKeseluruhan.toLocaleString("id-ID")}</div></div>
+</div>`;
+});
+
+let totalMasukBulan=totalBulan.masukIkhwan+totalBulan.masukAkhwat;
+let totalSisaBulan=totalBulan.sisaIkhwan+totalBulan.sisaAkhwat;
+let totalKeseluruhanBulan=totalMasukBulan-totalSisaBulan;
+let div=document.createElement("div");
+div.className="laporan-card";
+div.innerHTML=`
+<div class="laporan-header"><div class="judul">📊 Rekap Bulanan Lengkap</div></div>
+<div class="laporan-tanggal"><div class="date-dot"></div><div class="date-text">${bulanData.label}</div></div>
+<div class="laporan-items" style="margin-top:12px">
+<div class="item-list"><div class="item-left"><div class="item-name">Total Masuk Ikhwan</div></div><div class="item-jumlah">${totalBulan.masukIkhwan.toLocaleString("id-ID")}</div></div>
+<div class="item-list"><div class="item-left"><div class="item-name">Total Sisa Ikhwan</div></div><div class="item-jumlah">${totalBulan.sisaIkhwan.toLocaleString("id-ID")}</div></div>
+<div class="item-list"><div class="item-left"><div class="item-name">Total Masuk Akhwat</div></div><div class="item-jumlah">${totalBulan.masukAkhwat.toLocaleString("id-ID")}</div></div>
+<div class="item-list"><div class="item-left"><div class="item-name">Total Sisa Akhwat</div></div><div class="item-jumlah">${totalBulan.sisaAkhwat.toLocaleString("id-ID")}</div></div>
+<div class="item-list"><div class="item-left"><div class="item-name">Total Masuk Bulan Ini</div></div><div class="item-jumlah">${totalMasukBulan.toLocaleString("id-ID")}</div></div>
+<div class="item-list"><div class="item-left"><div class="item-name">Total Sisa Bulan Ini</div></div><div class="item-jumlah">${totalSisaBulan.toLocaleString("id-ID")}</div></div>
+<div class="item-list"><div class="item-left"><div class="item-name">Total Keseluruhan / Terjual</div></div><div class="item-jumlah">${totalKeseluruhanBulan.toLocaleString("id-ID")}</div></div>
+<div class="item-list"><div class="item-left"><div class="item-name">Total Penjualan</div></div><div class="item-jumlah">Rp ${totalBulan.totalUang.toLocaleString("id-ID")}</div></div>
+</div>
+<div style="margin-top:18px;font-weight:900;color:#93c5fd">Rincian Per Tanggal</div>
+${hariHtml}
+`;
+container.appendChild(div);
+});
+rekapBulananLoaded=true;
+});
+});
+}
+
 function toggleEdit(key){
 let box=document.getElementById("edit-"+key);
 
@@ -1108,6 +1273,7 @@ db.ref("jajan/"+key).update(newData).then(()=>{
 toast("Berhasil diupdate");
 loadLaporan();
 loadRekap();
+loadRekapBulanan();
 });
 });
 }
@@ -1168,6 +1334,7 @@ closeDeleteModal();
 toast("Transaksi berhasil dihapus");
 loadLaporan();
 loadRekap();
+loadRekapBulanan();
 });
 }
 
